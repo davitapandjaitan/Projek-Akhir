@@ -1,4 +1,476 @@
 #include <iostream>
 #include <string>
+#include <ctime>
 #include <fstream>
+
 using namespace std;
+
+const int MAX_TRANSAKSI = 100;
+
+struct Transaksi {
+    int id;
+    string jenis;
+    string kategori;
+    string keterangan;
+    double nominal;
+    string tanggal;
+};
+
+// ===============================
+// FUNGSI PENDUKUNG
+// ===============================
+
+void bersihkanInput() {
+    cin.clear();
+    cin.ignore(10000, '\n');
+}
+
+string tanggalSekarang() {
+    time_t waktu = time(0);
+    char* hasil = ctime(&waktu);
+
+    string tanggal = hasil;
+    if (!tanggal.empty() && tanggal[tanggal.length() - 1] == '\n') {
+        tanggal.erase(tanggal.length() - 1);
+    }
+
+    return tanggal;
+}
+
+double bacaAngka() {
+    double angka;
+
+    while (!(cin >> angka)) {
+        cout << "Input harus berupa angka: ";
+        bersihkanInput();
+    }
+
+    bersihkanInput();
+    return angka;
+}
+
+// ===============================
+// FILE: SIMPAN DAN BACA DATA
+// ===============================
+
+void simpanData(Transaksi data[], int jumlah, double anggaran) {
+    ofstream file("transaksi.txt");
+
+    if (!file) {
+        cout << "Gagal menyimpan data transaksi!\n";
+        return;
+    }
+
+    for (int i = 0; i < jumlah; i++) {
+        file << data[i].id << "|"
+             << data[i].jenis << "|"
+             << data[i].kategori << "|"
+             << data[i].keterangan << "|"
+             << data[i].nominal << "|"
+             << data[i].tanggal << "\n";
+    }
+
+    file.close();
+
+    ofstream fileAnggaran("anggaran.txt");
+    fileAnggaran << anggaran;
+    fileAnggaran.close();
+}
+
+int ambilBagian(string teks, int &posisi, string &hasil) {
+    int akhir = teks.find('|', posisi);
+
+    if (akhir == string::npos) {
+        hasil = teks.substr(posisi);
+        posisi = teks.length();
+        return 0;
+    }
+
+    hasil = teks.substr(posisi, akhir - posisi);
+    posisi = akhir + 1;
+    return 1;
+}
+
+double ubahKeAngka(string teks) {
+    double hasil = 0;
+    double pecahan = 0;
+    double pembagi = 1;
+    bool desimal = false;
+
+    for (int i = 0; i < (int)teks.length(); i++) {
+        if (teks[i] == '.') {
+            desimal = true;
+        }
+        else if (teks[i] >= '0' && teks[i] <= '9') {
+            int digit = teks[i] - '0';
+
+            if (!desimal) {
+                hasil = hasil * 10 + digit;
+            } else {
+                pembagi *= 10;
+                pecahan += digit / pembagi;
+            }
+        }
+    }
+
+    return hasil + pecahan;
+}
+
+void bacaData(Transaksi data[], int *jumlah, double *anggaran) {
+    ifstream file("transaksi.txt");
+
+    *jumlah = 0;
+
+    if (file.is_open()) {
+        string baris;
+
+        while (getline(file, baris) && *jumlah < MAX_TRANSAKSI) {
+            int posisi = 0;
+            string bagian;
+
+            ambilBagian(baris, posisi, bagian);
+            data[*jumlah].id = (int)ubahKeAngka(bagian);
+
+            ambilBagian(baris, posisi, data[*jumlah].jenis);
+            ambilBagian(baris, posisi, data[*jumlah].kategori);
+            ambilBagian(baris, posisi, data[*jumlah].keterangan);
+            ambilBagian(baris, posisi, bagian);
+
+            data[*jumlah].nominal = ubahKeAngka(bagian);
+            data[*jumlah].tanggal = baris.substr(posisi);
+
+            (*jumlah)++;
+        }
+
+        file.close();
+    }
+
+    ifstream fileAnggaran("anggaran.txt");
+
+    if (fileAnggaran.is_open()) {
+        fileAnggaran >> *anggaran;
+        fileAnggaran.close();
+    }
+}
+
+// ===============================
+// REKURSIF
+// ===============================
+
+double totalPengeluaran(Transaksi data[], int jumlah, int indeks) {
+    if (indeks >= jumlah) {
+        return 0;
+    }
+
+    if (data[indeks].jenis == "Pengeluaran") {
+        return data[indeks].nominal +
+               totalPengeluaran(data, jumlah, indeks + 1);
+    }
+
+    return totalPengeluaran(data, jumlah, indeks + 1);
+}
+
+// ===============================
+// PERHITUNGAN KEUANGAN
+// ===============================
+
+double totalPemasukan(Transaksi data[], int jumlah) {
+    double total = 0;
+
+    for (int i = 0; i < jumlah; i++) {
+        if (data[i].jenis == "Pemasukan") {
+            total += data[i].nominal;
+        }
+    }
+
+    return total;
+}
+
+double hitungSaldo(Transaksi data[], int jumlah) {
+    return totalPemasukan(data, jumlah) -
+           totalPengeluaran(data, jumlah, 0);
+}
+
+// ===============================
+// PENGATURAN ANGGARAN
+// ===============================
+
+void aturAnggaran(double *anggaran) {
+    cout << "\n=== ATUR ANGGARAN BULANAN ===\n";
+    cout << "Anggaran saat ini: Rp" << *anggaran << "\n";
+    cout << "Masukkan anggaran baru: Rp";
+
+    double nominal = bacaAngka();
+
+    if (nominal <= 0) {
+        cout << "Anggaran harus lebih dari nol!\n";
+        return;
+    }
+
+    *anggaran = nominal;
+
+    cout << "Anggaran berhasil diperbarui!\n";
+}
+
+// ===============================
+// PILIH KATEGORI
+// ===============================
+
+string pilihKategori() {
+    int pilihan;
+
+    cout << "\nPilih Kategori:\n";
+    cout << "1. Makanan\n";
+    cout << "2. Transportasi\n";
+    cout << "3. Pendidikan\n";
+    cout << "4. Hiburan\n";
+    cout << "5. Kebutuhan Pribadi\n";
+    cout << "6. Lainnya\n";
+    cout << "Pilihan: ";
+
+    cin >> pilihan;
+    bersihkanInput();
+
+    switch (pilihan) {
+        case 1: return "Makanan";
+        case 2: return "Transportasi";
+        case 3: return "Pendidikan";
+        case 4: return "Hiburan";
+        case 5: return "Kebutuhan Pribadi";
+        case 6: return "Lainnya";
+        default:
+            cout << "Kategori tidak valid!\n";
+            return "";
+    }
+}
+
+// ===============================
+// TAMBAH TRANSAKSI
+// ===============================
+
+void tambahTransaksi(
+    Transaksi data[],
+    int *jumlah,
+    string jenis,
+    double anggaran
+) {
+    if (*jumlah >= MAX_TRANSAKSI) {
+        cout << "Kapasitas transaksi sudah penuh!\n";
+        return;
+    }
+
+    cout << "\n=== TAMBAH " << jenis << " ===\n";
+
+    string kategori;
+
+    if (jenis == "Pengeluaran") {
+        kategori = pilihKategori();
+
+        if (kategori == "") {
+            return;
+        }
+    } else {
+        kategori = "Pemasukan";
+    }
+
+    string keterangan;
+    double nominal;
+
+    cout << "Keterangan: ";
+    getline(cin, keterangan);
+
+    cout << "Nominal: Rp";
+    nominal = bacaAngka();
+
+    if (nominal <= 0) {
+        cout << "Nominal harus lebih dari nol!\n";
+        return;
+    }
+
+    double saldo = hitungSaldo(data, *jumlah);
+
+    if (jenis == "Pengeluaran" && nominal > saldo) {
+        cout << "Saldo tidak mencukupi!\n";
+        return;
+    }
+
+    Transaksi *baru = &data[*jumlah];
+
+    baru->id = *jumlah + 1;
+    baru->jenis = jenis;
+    baru->kategori = kategori;
+    baru->keterangan = keterangan;
+    baru->nominal = nominal;
+    baru->tanggal = tanggalSekarang();
+
+    (*jumlah)++;
+
+    cout << "\nTransaksi berhasil ditambahkan!\n";
+
+    double pengeluaran =
+        totalPengeluaran(data, *jumlah, 0);
+
+    if (anggaran > 0) {
+        double persentase = (pengeluaran / anggaran) * 100;
+
+        if (persentase >= 100) {
+            cout << "PERINGATAN: Anggaran telah habis!\n";
+        }
+        else if (persentase >= 80) {
+            cout << "PERINGATAN: Pengeluaran mencapai "
+                 << persentase << "% anggaran!\n";
+        }
+    }
+}
+
+// ===============================
+// RIWAYAT TRANSAKSI
+// ===============================
+
+void tampilkanRiwayat(Transaksi data[], int jumlah) {
+    cout << "\n========== RIWAYAT TRANSAKSI ==========\n";
+
+    if (jumlah == 0) {
+        cout << "Belum ada transaksi.\n";
+        return;
+    }
+
+    for (int i = 0; i < jumlah; i++) {
+        cout << "\nID          : " << data[i].id;
+        cout << "\nJenis       : " << data[i].jenis;
+        cout << "\nKategori    : " << data[i].kategori;
+        cout << "\nKeterangan  : " << data[i].keterangan;
+        cout << "\nNominal     : Rp" << data[i].nominal;
+        cout << "\nTanggal     : " << data[i].tanggal;
+        cout << "\n---------------------------------------\n";
+    }
+}
+
+// ===============================
+// RINGKASAN KEUANGAN
+// ===============================
+
+void tampilkanRingkasan(
+    Transaksi data[],
+    int jumlah,
+    double anggaran
+) {
+    double pemasukan = totalPemasukan(data, jumlah);
+    double pengeluaran = totalPengeluaran(data, jumlah, 0);
+    double saldo = pemasukan - pengeluaran;
+    double sisaAnggaran = anggaran - pengeluaran;
+
+    cout << "\n========== RINGKASAN KEUANGAN ==========\n";
+    cout << "Total Pemasukan   : Rp" << pemasukan << "\n";
+    cout << "Total Pengeluaran : Rp" << pengeluaran << "\n";
+    cout << "Saldo             : Rp" << saldo << "\n";
+    cout << "Anggaran Bulanan  : Rp" << anggaran << "\n";
+    cout << "Sisa Anggaran     : Rp" << sisaAnggaran << "\n";
+
+    if (anggaran > 0) {
+        double persentase = (pengeluaran / anggaran) * 100;
+
+        cout << "Penggunaan Anggaran: " << persentase << "%\n";
+
+        if (persentase >= 100) {
+            cout << "Status: Anggaran Terlampaui!\n";
+        }
+        else if (persentase >= 80) {
+            cout << "Status: Anggaran Hampir Habis!\n";
+        }
+        else {
+            cout << "Status: Keuangan Masih Aman.\n";
+        }
+    }
+
+    cout << "========================================\n";
+}
+
+// ===============================
+// MENU UTAMA
+// ===============================
+
+void tampilkanMenu() {
+    cout << "\n====================================\n";
+    cout << "        SMART BUDGET TRACKER\n";
+    cout << "====================================\n";
+    cout << "1. Atur Anggaran Bulanan\n";
+    cout << "2. Tambah Pemasukan\n";
+    cout << "3. Tambah Pengeluaran\n";
+    cout << "4. Riwayat Transaksi\n";
+    cout << "5. Ringkasan Keuangan\n";
+    cout << "0. Keluar\n";
+    cout << "====================================\n";
+    cout << "Pilih menu: ";
+}
+
+// ===============================
+// MAIN PROGRAM
+// ===============================
+
+int main() {
+    Transaksi data[MAX_TRANSAKSI];
+
+    int jumlah = 0;
+    int pilihan;
+
+    double anggaran = 0;
+
+    bacaData(data, &jumlah, &anggaran);
+
+    cout << "====================================\n";
+    cout << "     SELAMAT DATANG DI SMART\n";
+    cout << "          BUDGET TRACKER\n";
+    cout << "====================================\n";
+
+    do {
+        tampilkanMenu();
+
+        cin >> pilihan;
+        bersihkanInput();
+
+        switch (pilihan) {
+            case 1:
+                aturAnggaran(&anggaran);
+                break;
+
+            case 2:
+                tambahTransaksi(
+                    data, &jumlah, "Pemasukan", anggaran
+                );
+                break;
+
+            case 3:
+                tambahTransaksi(
+                    data, &jumlah, "Pengeluaran", anggaran
+                );
+                break;
+
+            case 4:
+                tampilkanRiwayat(data, jumlah);
+                break;
+
+            case 5:
+                tampilkanRingkasan(data, jumlah, anggaran);
+                break;
+
+            case 0:
+                cout << "\nMenyimpan data...\n";
+                simpanData(data, jumlah, anggaran);
+                cout << "Data berhasil disimpan.\n";
+                cout << "Terima kasih telah menggunakan "
+                     << "Smart Budget Tracker!\n";
+                break;
+
+            default:
+                cout << "Pilihan tidak valid! Silakan coba lagi.\n";
+        }
+
+        if (pilihan != 0) {
+            simpanData(data, jumlah, anggaran);
+        }
+
+    } while (pilihan != 0);
+
+    return 0;
+}
