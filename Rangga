@@ -1,4 +1,492 @@
 #include <iostream>
 #include <string>
+#include <ctime>
 #include <fstream>
 using namespace std;
+
+typedef long long ll;
+
+struct Account {
+    string name;
+    ll balance;
+};
+
+struct Transaction {
+    int type;
+    ll amount;
+    int from;
+    int to;
+    string date;
+    string category;
+    string note;
+};
+
+const int MAX_ACC = 20;
+const int MAX_TX = 1000;
+const string DB = "easybudget.dat";
+
+Account accounts[MAX_ACC];
+int accCount = 0;
+Transaction txs[MAX_TX];
+int txCount = 0;
+
+const int N_EXP = 10;
+const string EXPENSE_CAT[N_EXP] = {
+    "Berbelanja", "Transportasi", "Hiburan", "Rumah", "Keluarga",
+    "Hewan peliharaan", "Olahraga/Perawatan pribadi", "Liburan",
+    "Kesehatan", "Lain (Pengeluaran)"};
+const int N_INC = 3;
+const string INCOME_CAT[N_INC] = {
+    "Pendapatan keuangan", "Pemasukan", "Lain (Pemasukan)"};
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
+
+ll parseLL(const string& s) {
+    bool neg = (!s.empty() && s[0] == '-');
+    ll v = 0;
+    int digits = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (isDigit(s[i]) && digits < 15) {
+            v = v * 10 + (s[i] - '0');
+            digits++;
+        }
+    }
+    return neg ? -v : v;
+}
+
+string groupDigits(const string& s) {
+    if (s.size() <= 3) return s;
+    return groupDigits(s.substr(0, s.size() - 3)) + "." + s.substr(s.size() - 3);
+}
+
+string rp(ll v) {
+    bool neg = v < 0;
+    if (neg) v = -v;
+    return string(neg ? "-" : "") + groupDigits(to_string(v)) + ",00 Rp";
+}
+
+string dateOf(time_t t) {
+    char buf[16];
+    tm* info = localtime(&t);
+    strftime(buf, sizeof(buf), "%Y-%m-%d", info);
+    return string(buf);
+}
+
+string today() { return dateOf(time(NULL)); }
+
+// "2026-12" -> "2026-11"
+string prevMonth(const string& ym) {
+    int y = (int)parseLL(ym.substr(0, 4));
+    int m = (int)parseLL(ym.substr(5, 2));
+    m--;
+    if (m == 0) { m = 12; y--; }
+    string ms = to_string(m);
+    if (m < 10) ms = "0" + ms;
+    return to_string(y) + "-" + ms;
+}
+
+bool validDate(const string& d) {
+    if (d.size() != 10 || d[4] != '-' || d[7] != '-') return false;
+    for (int i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) continue;
+        if (!isDigit(d[i])) return false;
+    }
+    int m = (int)parseLL(d.substr(5, 2));
+    int dd = (int)parseLL(d.substr(8, 2));
+    return m >= 1 && m <= 12 && dd >= 1 && dd <= 31;
+}
+
+string ask(const string& prompt) {
+    string s;
+    cout << prompt;
+    getline(cin, s);
+    return s;
+}
+
+ll askAmount(const string& prompt) {
+    while (true) {
+        string s = ask(prompt);
+        ll v = parseLL(s);
+        if (v > 0) return v;
+        cout << "  Nilai tidak valid.\n";
+    }
+}
+
+string askDate() {
+    while (true) {
+        string d = ask("Tanggal (YYYY-MM-DD, kosong = hari ini): ");
+        if (d.empty()) return today();
+        if (validDate(d)) return d;
+        cout << "  Format tanggal salah.\n";
+    }
+}
+
+string cleanNote(string s) {
+    for (size_t i = 0; i < s.size(); i++)
+        if (s[i] == '|') s[i] = '/';
+    return s;
+}
+
+int pick(const string& title, const string items[], int n, int exclude) {
+    cout << "\n" << title << "\n";
+    for (int i = 0; i < n; i++)
+        if (i != exclude) cout << "  " << i + 1 << ". " << items[i] << "\n";
+    while (true) {
+        int c = (int)parseLL(ask("Pilih: ")) - 1;
+        if (c >= 0 && c < n && c != exclude) return c;
+        cout << "  Pilihan tidak valid.\n";
+    }
+}
+
+int pickAccount(const string& title, int exclude) {
+    string names[MAX_ACC];
+    for (int i = 0; i < accCount; i++)
+        names[i] = accounts[i].name + "  [" + rp(accounts[i].balance) + "]";
+    return pick(title, names, accCount, exclude);
+}
+
+void line() { cout << "--------------------------------------------------------\n"; }
+
+void applyTx(const Transaction* t, int sign) {
+    if (t->type == 0) {
+        accounts[t->to].balance += sign * t->amount;
+    } else if (t->type == 1) {
+        accounts[t->from].balance -= sign * t->amount;
+    } else {
+        accounts[t->from].balance -= sign * t->amount;
+        accounts[t->to].balance += sign * t->amount;
+    }
+}
+
+bool addTx(const Transaction& t) {
+    if (txCount >= MAX_TX) {
+        cout << "Penyimpanan transaksi penuh!\n";
+        return false;
+    }
+    txs[txCount] = t;
+    applyTx(&txs[txCount], +1);
+    txCount++;
+    return true;
+}
+
+int split(const string& s, string parts[], int maxParts) {
+    int n = 0;
+    size_t start = 0;
+    while (n < maxParts) {
+        size_t pos = s.find('|', start);
+        if (pos == string::npos) {
+            parts[n++] = s.substr(start);
+            break;
+        }
+        parts[n++] = s.substr(start, pos - start);
+        start = pos + 1;
+    }
+    return n;
+}
+
+void save() {
+    ofstream f(DB.c_str());
+    for (int i = 0; i < accCount; i++)
+        f << "A|" << accounts[i].name << "|" << accounts[i].balance << "\n";
+    for (int i = 0; i < txCount; i++) {
+        const Transaction* t = &txs[i];
+        f << "T|" << t->type << "|" << t->amount << "|" << t->from << "|" << t->to
+          << "|" << t->date << "|" << t->category << "|" << t->note << "\n";
+    }
+}
+
+void load() {
+    ifstream f(DB.c_str());
+    if (!f.is_open()) {   // data awal sesuai tampilan aplikasi
+        accounts[0].name = "Dompet Kebutuhan";
+        accounts[1].name = "Bank BRI";
+        accounts[2].name = "Dompet masa depan dan keinginan";
+        for (int i = 0; i < 3; i++) accounts[i].balance = 0;
+        accCount = 3;
+        return;
+    }
+    string ln, p[8];
+    while (getline(f, ln)) {
+        int n = split(ln, p, 8);
+        if (p[0] == "A" && n >= 3 && accCount < MAX_ACC) {
+            accounts[accCount].name = p[1];
+            accounts[accCount].balance = parseLL(p[2]);
+            accCount++;
+        } else if (p[0] == "T" && n >= 8 && txCount < MAX_TX) {
+            Transaction* t = &txs[txCount];
+            t->type = (int)parseLL(p[1]);
+            t->amount = parseLL(p[2]);
+            t->from = (int)parseLL(p[3]);
+            t->to = (int)parseLL(p[4]);
+            t->date = p[5];
+            t->category = p[6];
+            t->note = p[7];
+            txCount++;
+        }
+    }
+}
+
+void monthSummary(const string& ym, ll* inc, ll* exp) {
+    *inc = 0;
+    *exp = 0;
+    for (int i = 0; i < txCount; i++) {
+        if (txs[i].date.substr(0, 7) != ym) continue;
+        if (txs[i].type == 0) *inc += txs[i].amount;
+        else if (txs[i].type == 1) *exp += txs[i].amount;
+    }
+}
+
+ll totalBalance(int i) {
+    if (i >= accCount) return 0;
+    return accounts[i].balance + totalBalance(i + 1);
+}
+
+string lastUsed(int idx) {
+    string best = "";
+    for (int i = 0; i < txCount; i++)
+        if ((txs[i].from == idx || txs[i].to == idx) && txs[i].date > best)
+            best = txs[i].date;
+    if (best.empty()) return "-";
+    return best.substr(8, 2) + "/" + best.substr(5, 2) + "/" + best.substr(0, 4);
+}
+
+void sortedIndex(int idx[]) {
+    for (int i = 0; i < txCount; i++) idx[i] = i;
+    for (int i = 0; i < txCount - 1; i++) {
+        for (int j = 0; j < txCount - 1 - i; j++) {
+            if (txs[idx[j]].date < txs[idx[j + 1]].date) {
+                int tmp = idx[j];
+                idx[j] = idx[j + 1];
+                idx[j + 1] = tmp;
+            }
+        }
+    }
+}
+
+void showAccounts() {
+    cout << "\n== REKENING ==\n";
+    line();
+    for (int i = 0; i < accCount; i++) {
+        cout << accounts[i].name << "\n   Saldo: " << rp(accounts[i].balance)
+             << "   (Terakhir digunakan: " << lastUsed(i) << ")\n";
+    }
+    line();
+    cout << "Total jumlah yang dimiliki: " << rp(totalBalance(0)) << "\n";
+}
+
+void showSummaryBox() {
+    string cur = today().substr(0, 7);
+    string prev = prevMonth(cur);
+    ll i1, e1, i2, e2;
+    monthSummary(cur, &i1, &e1);
+    monthSummary(prev, &i2, &e2);
+    cout << "\n== RINGKASAN ==\n";
+    line();
+    cout << cur << "\n  Pemasukan  : " << rp(i1) << "\n  Pengeluaran: " << rp(-e1)
+         << "\n  Total      : " << rp(i1 - e1) << "\n";
+    cout << prev << "\n  Pemasukan  : " << rp(i2) << "\n  Pengeluaran: " << rp(-e2)
+         << "\n  Total      : " << rp(i2 - e2) << "\n";
+}
+
+void showWeekExpenses() {
+    string cutoff = dateOf(time(NULL) - 6 * 86400);
+    ll catTotal[N_EXP];
+    ll total = 0;
+    for (int k = 0; k < N_EXP; k++) catTotal[k] = 0;
+    for (int i = 0; i < txCount; i++) {
+        if (txs[i].type == 1 && txs[i].date >= cutoff) {
+            for (int k = 0; k < N_EXP; k++)
+                if (txs[i].category == EXPENSE_CAT[k]) catTotal[k] += txs[i].amount;
+            total += txs[i].amount;
+        }
+    }
+    cout << "\n== PENGELUARAN - 7 HARI TERAKHIR ==\n";
+    line();
+    if (total == 0) {
+        cout << "Tidak ada transaksi yang ditemukan\n";
+        return;
+    }
+    for (int k = 0; k < N_EXP; k++) {
+        if (catTotal[k] == 0) continue;
+        int bar = (int)(catTotal[k] * 30 / total);
+        if (bar < 1) bar = 1;
+        cout << EXPENSE_CAT[k] << "\n   ";
+        for (int b = 0; b < bar; b++) cout << "#";
+        cout << " " << rp(catTotal[k]) << "\n";
+    }
+}
+
+void listTx(int limit) {
+    cout << "\n== TRANSAKSI ==\n";
+    line();
+    if (txCount == 0) {
+        cout << "Belum ada transaksi.\n";
+        return;
+    }
+    int idx[MAX_TX];
+    sortedIndex(idx);
+    for (int n = 0; n < txCount; n++) {
+        if (limit > 0 && n >= limit) break;
+        const Transaction* t = &txs[idx[n]];
+        cout << "#" << idx[n] + 1 << "  " << t->date << "  ";
+        if (t->type == 0)
+            cout << "[+] " << rp(t->amount) << "  " << t->category << " -> " << accounts[t->to].name;
+        else if (t->type == 1)
+            cout << "[-] " << rp(t->amount) << "  " << t->category << " <- " << accounts[t->from].name;
+        else
+            cout << "[=] " << rp(t->amount) << "  " << accounts[t->from].name << " -> " << accounts[t->to].name;
+        if (!t->note.empty()) cout << "\n      Catatan: " << t->note;
+        cout << "\n";
+    }
+}
+
+void overview() {
+    showSummaryBox();
+    showAccounts();
+    showWeekExpenses();
+    listTx(5);
+}
+
+void doIncome() {
+    cout << "\n== PEMASUKAN BARU ==";
+    Transaction t;
+    t.type = 0;
+    t.amount = askAmount("\nNilai: ");
+    t.from = -1;
+    t.to = pickAccount("Masuk ke rekening:", -1);
+    t.category = INCOME_CAT[pick("Pilih kategori:", INCOME_CAT, N_INC, -1)];
+    t.date = askDate();
+    t.note = cleanNote(ask("Catatan (opsional): "));
+    if (addTx(t)) { save(); cout << "Tersimpan.\n"; }
+}
+
+void doExpense() {
+    cout << "\n== PENGELUARAN BARU ==";
+    Transaction t;
+    t.type = 1;
+    t.amount = askAmount("\nNilai: ");
+    t.to = -1;
+    t.from = pickAccount("Dibayar dari rekening:", -1);
+    t.category = EXPENSE_CAT[pick("Pilih kategori:", EXPENSE_CAT, N_EXP, -1)];
+    t.date = askDate();
+    t.note = cleanNote(ask("Catatan (opsional): "));
+    if (accounts[t.from].balance < t.amount)
+        cout << "Peringatan: saldo rekening tidak mencukupi (akan menjadi negatif).\n";
+    if (addTx(t)) { save(); cout << "Tersimpan.\n"; }
+}
+
+void doTransfer() {
+    if (accCount < 2) {
+        cout << "Butuh minimal 2 rekening.\n";
+        return;
+    }
+    cout << "\n== TRANSFER UANG ==";
+    Transaction t;
+    t.type = 2;
+    t.category = "Transfer";
+    t.from = pickAccount("Dari:", -1);
+    t.to = pickAccount("Ke:", t.from);
+    t.amount = askAmount("Transfer (Nilai): ");
+    t.date = askDate();
+    t.note = cleanNote(ask("Catatan (opsional): "));
+    if (accounts[t.from].balance < t.amount)
+        cout << "Peringatan: saldo rekening asal tidak mencukupi.\n";
+    if (addTx(t)) { save(); cout << "Transfer tersimpan.\n"; }
+}
+
+void doDelete() {
+    if (txCount == 0) {
+        cout << "Belum ada transaksi.\n";
+        return;
+    }
+    listTx(0);
+    string s = ask("Nomor transaksi yang dihapus (kosong = batal): ");
+    if (s.empty()) return;
+    int n = (int)parseLL(s) - 1;
+    if (n < 0 || n >= txCount) {
+        cout << "Nomor tidak valid.\n";
+        return;
+    }
+    applyTx(&txs[n], -1);                  // kembalikan saldo
+    for (int i = n; i < txCount - 1; i++)  // geser array ke kiri
+        txs[i] = txs[i + 1];
+    txCount--;
+    save();
+    cout << "Transaksi dihapus, saldo dikembalikan.\n";
+}
+
+void doAddAccount() {
+    if (accCount >= MAX_ACC) {
+        cout << "Jumlah rekening sudah maksimal.\n";
+        return;
+    }
+    string name = cleanNote(ask("Nama rekening baru: "));
+    if (name.empty()) return;
+    accounts[accCount].name = name;
+    accounts[accCount].balance = 0;
+    accCount++;
+    ll init = parseLL(ask("Saldo awal (kosong = 0): "));
+    if (init > 0) {
+        Transaction t;
+        t.type = 0;
+        t.amount = init;
+        t.from = -1;
+        t.to = accCount - 1;
+        t.date = today();
+        t.category = "Pemasukan";
+        t.note = "Saldo awal";
+        addTx(t);
+    }
+    save();
+    cout << "Rekening ditambahkan.\n";
+}
+
+void monthlyReport() {
+    string ym = ask("Bulan (YYYY-MM, kosong = bulan ini): ");
+    if (ym.size() != 7) ym = today().substr(0, 7);
+    ll inc, exp;
+    monthSummary(ym, &inc, &exp);
+    ll catTotal[N_EXP];
+    for (int k = 0; k < N_EXP; k++) catTotal[k] = 0;
+    for (int i = 0; i < txCount; i++) {
+        if (txs[i].type == 1 && txs[i].date.substr(0, 7) == ym)
+            for (int k = 0; k < N_EXP; k++)
+                if (txs[i].category == EXPENSE_CAT[k]) catTotal[k] += txs[i].amount;
+    }
+    cout << "\n== LAPORAN " << ym << " ==\n";
+    line();
+    cout << "Pemasukan  : " << rp(inc) << "\nPengeluaran: " << rp(-exp)
+         << "\nTotal      : " << rp(inc - exp) << "\n\nPengeluaran per kategori:\n";
+    for (int k = 0; k < N_EXP; k++) {
+        if (catTotal[k] == 0) continue;
+        cout << "  " << EXPENSE_CAT[k] << ": " << rp(catTotal[k])
+             << " (" << catTotal[k] * 100 / exp << "%)\n";
+    }
+}
+
+int main() {
+    load();
+    bool running = true;
+    while (running) {
+        cout << "\n=========== EASY BUDGET (C++) ===========\n"
+                " 1. Dashboard\n 2. Pemasukan\n 3. Pengeluaran\n 4. Transfer uang\n"
+                " 5. Transaksi\n 6. Rekening\n 7. Tambah rekening\n"
+                " 8. Laporan bulanan\n 9. Hapus transaksi\n 0. Keluar\n";
+        string c = ask("Pilih menu: ");
+        if (!cin) break;
+        if (c == "1") overview();
+        else if (c == "2") doIncome();
+        else if (c == "3") doExpense();
+        else if (c == "4") doTransfer();
+        else if (c == "5") listTx(0);
+        else if (c == "6") showAccounts();
+        else if (c == "7") doAddAccount();
+        else if (c == "8") monthlyReport();
+        else if (c == "9") doDelete();
+        else if (c == "0") {
+            save();
+            cout << "Sampai jumpa!\n";
+            running = false;
+        } else cout << "Menu tidak dikenal.\n";
+    }
+    return 0;
+}
